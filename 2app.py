@@ -21,19 +21,26 @@ def init_shioaji():
     
     tick_buffer = deque(maxlen=50)
 
-    @api.on_tick_fop_v1
-    def quote_callback(exchange, tick):
+    # 1. 修正一：裝飾器需加括號
+    # 2. 修正二：1.7+ 的 callback 僅接收 tick 單一參數
+    @api.on_tick_fop_v1()
+    def quote_callback(tick):
+        print(f"Point 6-CB: 收到 Tick -> 價格: {tick.close}, 數量: {tick.volume}", flush=True)
         side = "外盤(買)" if tick.tick_type == 1 else ("內盤(賣)" if tick.tick_type == 2 else "中性")
         tick_buffer.appendleft({
-            "시간": tick.datetime.strftime("%H:%M:%S"),
+            "時間": tick.datetime.strftime("%H:%M:%S"),
             "價格": float(tick.close),
             "單量": int(tick.volume),
             "內外盤": side
         })
 
     print("Point 4: 準備取得微台指合約", flush=True)
-    contracts = api.Contracts.Futures.TMF
-    contract = contracts[0]
+    # 3. 修正三：改用 api.contracts.get() 取得合約
+    contract = api.contracts.get("TMFR1")
+    if not contract:
+        # 如果直接用代碼抓不到，退回從清單取得
+        contract = api.Contracts.Futures.TMF[0]
+        
     print(f"Point 5: 成功取得合約代碼: {contract.code}，準備訂閱", flush=True)
     
     api.subscribe(contract, quote_type=sj.constant.QuoteType.Tick)

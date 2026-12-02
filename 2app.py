@@ -16,12 +16,11 @@ def init_shioaji(api_key, secret_key):
     api.login(api_key=api_key, secret_key=secret_key)
     
     tick_buffer = deque(maxlen=200)
-    bid_ask_data = {"bids": [], "asks": []}
+    bid_ask_data = {"bids_p": [], "bids_v": [], "asks_p": [], "asks_v": []}
 
     # 註冊 Tick (成交明細) 回呼
     @api.on_tick_fop_v1()
     def quote_callback(tick):
-        # 嚴格區分內外盤：1 為外盤(買)，2 為內盤(賣)
         side = "外盤(買)" if tick.tick_type == 1 else "內盤(賣)"
         tick_buffer.appendleft({
             "timestamp": tick.datetime,
@@ -35,10 +34,10 @@ def init_shioaji(api_key, secret_key):
     @api.on_quote_fop_v1()
     def fop_quote_callback(exchange, quote):
         try:
-            bids = [{"價格": p, "量": v} for p, v in zip(quote.bid_price[:5], quote.bid_volume[:5]) if p > 0]
-            asks = [{"價格": p, "量": v} for p, v in zip(quote.ask_price[:5], quote.ask_volume[:5]) if p > 0]
-            bid_ask_data["bids"] = bids
-            bid_ask_data["asks"] = asks
+            bid_ask_data["bids_p"] = list(quote.bid_price[:5])
+            bid_ask_data["bids_v"] = list(quote.bid_volume[:5])
+            bid_ask_data["asks_p"] = list(quote.ask_price[:5])
+            bid_ask_data["asks_v"] = list(quote.ask_volume[:5])
         except Exception:
             pass
 
@@ -90,23 +89,35 @@ else:
     col2.metric("近 1 分鐘累積盤差 (買-賣)", f"{net_diff_1min:+d} 口")
     col3.metric("最新一筆成交", f"{latest['單量']} 口 ({latest['內外盤']})")
 
-    # 顯示即時五檔報價
-    st.subheader("📈 微台指即時五檔報價")
-    col_bid, col_ask = st.columns(2)
+    # ==========================================
+    # 📈 仿專業看盤軟體的「綜合五檔盤口」
+    # ==========================================
+    st.subheader("📈 微台指即時五檔盤口")
     
-    with col_bid:
-        st.markdown("##### 🟢 委買五檔 (Bid)")
-        if bid_ask_data["bids"]:
-            st.dataframe(pd.DataFrame(bid_ask_data["bids"]), use_container_width=True, hide_index=True)
-        else:
-            st.info("等待委買五檔資料...")
-
-    with col_ask:
-        st.markdown("##### 🔴 委賣五檔 (Ask)")
-        if bid_ask_data["asks"]:
-            st.dataframe(pd.DataFrame(bid_ask_data["asks"]), use_container_width=True, hide_index=True)
-        else:
-            st.info("等待委賣五檔資料...")
+    # 組裝五檔 DataFrame (格式: 委買量 | 委買價 | 委賣價 | 委賣量)
+    five_levels_data = []
+    b_p = bid_ask_data["bids_p"]
+    b_v = bid_ask_data["bids_v"]
+    a_p = bid_ask_data["asks_p"]
+    a_v = bid_ask_data["asks_v"]
+    
+    for i in range(5):
+        bp = b_p[i] if i < len(b_p) and b_p[i] > 0 else 0
+        bv = b_v[i] if i < len(b_v) else 0
+        ap = a_p[i] if i < len(a_p) and a_p[i] > 0 else 0
+        av = a_v[i] if i < len(a_v) else 0
+        
+        five_levels_data.append({
+            "委買量": bv if bv > 0 else "-",
+            "委買價": f"{bp:,.0f}" if bp > 0 else "-",
+            "委賣價": f"{ap:,.0f}" if ap > 0 else "-",
+            "委賣量": av if av > 0 else "-"
+        })
+    
+    df_5levels = pd.DataFrame(five_levels_data)
+    
+    # 置中顯示，營造專業看盤介面質感
+    st.dataframe(df_5levels, use_container_width=True, hide_index=True)
 
     # 即時成交明細區塊
     st.subheader(f"⚡ 即時成交明細 (大單門檻: {big_order_threshold}口)")

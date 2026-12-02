@@ -7,29 +7,22 @@ from collections import deque
 
 st.set_page_config(page_title="微台指 永豐API即時監控與五檔", layout="wide")
 
-# 1. 在外部安全讀取 Secrets
 API_KEY = st.secrets.get("SHIOAJI_API_KEY", "")
 SECRET_KEY = st.secrets.get("SHIOAJI_SECRET_KEY", "")
 
-# 初始化 Shioaji 連線、訂閱 Tick 與 Quote（五檔）
 @st.cache_resource
 def init_shioaji(api_key, secret_key):
-    print("--- [Log 1] 準備初始化 Shioaji 物件 ---", flush=True)
     api = sj.Shioaji(simulation=False)
-    
-    print("--- [Log 2] 準備登入 ---", flush=True)
     api.login(api_key=api_key, secret_key=secret_key)
-    print("--- [Log 3] 登入成功 ---", flush=True)
     
     tick_buffer = deque(maxlen=200)
-    
-    # 用於儲存最新五檔資料的字典 (全域或容器內共用)
     bid_ask_data = {"bids": [], "asks": []}
 
     # 註冊 Tick (成交明細) 回呼
     @api.on_tick_fop_v1()
     def quote_callback(tick):
-        side = "外盤(買)" if tick.tick_type == 1 else ("內盤(賣)" if tick.tick_type == 2 else "中性")
+        # 嚴格區分內外盤：1 為外盤(買)，2 為內盤(賣)
+        side = "外盤(買)" if tick.tick_type == 1 else "內盤(賣)"
         tick_buffer.appendleft({
             "timestamp": tick.datetime,
             "時間": tick.datetime.strftime("%H:%M:%S"),
@@ -41,24 +34,20 @@ def init_shioaji(api_key, secret_key):
     # 註冊 Quote (委託五檔報價) 回呼
     @api.on_quote_fop_v1()
     def fop_quote_callback(exchange, quote):
-        # 抓取最佳五檔買價/賣價與數量
-        # quote 物件通常包含 bid_price, bid_volume, ask_price, ask_volume 等陣列
         try:
             bids = [{"價格": p, "量": v} for p, v in zip(quote.bid_price[:5], quote.bid_volume[:5]) if p > 0]
             asks = [{"價格": p, "量": v} for p, v in zip(quote.ask_price[:5], quote.ask_volume[:5]) if p > 0]
             bid_ask_data["bids"] = bids
             bid_ask_data["asks"] = asks
-        except Exception as e:
+        except Exception:
             pass
 
-    print("--- [Log 4] 取得微台指合約 ---", flush=True)
     contract = api.contracts.get("TMFR1")
     if not contract:
         contract = api.Contracts.Futures.TMF[0]
         
-    print(f"--- [Log 5] 訂閱合約: {contract.code} ---", flush=True)
     api.subscribe(contract, quote_type=sj.constant.QuoteType.Tick)
-    api.subscribe(contract, quote_type=sj.constant.QuoteType.Quote) # 同步訂閱五檔報價
+    api.subscribe(contract, quote_type=sj.constant.QuoteType.Quote)
     
     return api, tick_buffer, bid_ask_data, contract.code
 
@@ -79,7 +68,6 @@ except Exception as e:
     st.error(f"❌ 初始化失敗：{e}")
     st.stop()
 
-# 排版區塊：上方顯示指標卡與即時五檔，下方顯示成交明細
 if len(tick_buffer) == 0:
     st.warning("⏳ 已連線，正在等待微台指即時成交與五檔資料推播中（非開盤時段無新行情）...")
 else:
@@ -102,7 +90,35 @@ else:
     col2.metric("近 1 分鐘累積盤差 (買-賣)", f"{net_diff_1min:+d} 口")
     col3.metric("最新一筆成交", f"{latest['單量']} 口 ({latest['內外盤']})")
 
-    # ==========================================
-    # 📊 顯示即時五檔買賣價量 (Best Bid/Ask 5)
-    # ==========================================
+    # 顯示即時五檔報價
     st.subheader("📈 微台指即時五檔報價")
+    col_bid, col_ask = st.columns(2)
+    
+    with col_bid:
+        st.markdown("##### 🟢 委買五檔 (Bid)")
+        if bid_ask_data["bids"]:
+            st.dataframe(pd.DataFrame(bid_ask_data["bids"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("等待委買五檔資料...")
+
+    with col_ask:
+        st.markdown("##### 🔴 委賣五檔 (Ask)")
+        if bid_ask_data["asks"]:
+            st.dataframe(pd.DataFrame(bid_ask_data["asks"]), use_container_width=True, hide_index=True)
+        else:
+            st.info("等待委賣五檔資料...")
+
+    # 即時成交明細區塊
+    st.subheader(f"⚡ 即時成交明細 (大單門檻: {big_order_threshold}口)")
+
+    def highlight_big_order(row):
+        return ['background-color: rgba(255, 75, 75, 0.2)' if row['單量'] >= big_order_threshold else '' for _ in row]
+
+    display_df = df[["時間", "價格", "單量", "內外盤"]].head(50)
+    st.dataframe(
+        display_df.style.apply(highlight_big_order, axis=1),
+        use_container_width=True
+    )
+
+time.sleep(1)
+st.rerun()

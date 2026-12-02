@@ -15,7 +15,8 @@ st.set_page_config(page_title="微台指 永豐API即時監控", layout="wide")
 # 初始化 Shioaji 連線 (快取連線避免每次重整都重新登入)
 @st.cache_resource
 def init_shioaji():
-    api = sj.Shioaji(simulation=True)
+    # 注意：使用你的實盤金鑰時，simulation 必須設為 False
+    api = sj.Shioaji(simulation=False)
     api.login(api_key=API_KEY, secret_key=SECRET_KEY)
     
     # 用於儲存即時收到的 Tick 數據
@@ -32,11 +33,14 @@ def init_shioaji():
             "內外盤": side
         })
 
-    # 訂閱微台指近月合約 (TMFR1 為微台指近月連續合約代碼)
-    contract = api.Contracts.Futures.TMF.TMFR1
+    # 正確取得微台指近月合約的寫法
+    # 透過 api.Contracts.Futures 抓取 TMF 近月
+    contracts = api.Contracts.Futures.TMF
+    contract = contracts[0] # 通常清單第一檔即為近月合約
+    
     api.subscribe(contract, quote_type=sj.constant.QuoteType.Tick)
     
-    return api, tick_buffer
+    return api, tick_buffer, contract.code
 
 # 側邊欄設定
 st.sidebar.header("⚙️ 警示設定")
@@ -47,8 +51,8 @@ st.title("🚨 微台指 (TMF) 永豐API即時盤差與大單監控")
 
 # 嘗試連線
 try:
-    api, tick_buffer = init_shioaji()
-    st.sidebar.success("✅ 永豐 Shioaji API 連線成功 (微台指 TMFR1)")
+    api, tick_buffer, contract_code = init_shioaji()
+    st.sidebar.success(f"✅ 永豐 Shioaji API 連線成功 (合約: {contract_code})")
 except Exception as e:
     st.error(f"❌ API 連線失敗，請檢查金鑰或合約代碼：{e}")
     st.stop()
@@ -78,7 +82,7 @@ else:
 
     st.dataframe(
         df.style.apply(highlight_big_order, axis=1),
-        width="stretch"
+        use_container_width=True
     )
 
 # 自動重新整理畫面（每秒檢查一次是否有新 Tick 進來）

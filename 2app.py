@@ -5,19 +5,21 @@ import time
 from datetime import datetime
 from collections import deque
 
-# ================= 1. 填寫你的永豐金 API 金鑰 =================
-API_KEY = "HUDANwVT6SMJv8yUjTPY9eMGv1o1ChauVExuzfvn1Y8A"
-SECRET_KEY = "CGwca8CUYuLrpp6dvcf2vzMoyEqG1BkfHd7LkLXM5ZSb"
-# ==========================================================
-
 st.set_page_config(page_title="微台指 永豐API即時監控", layout="wide")
 
 # 初始化 Shioaji 連線 (快取連線避免每次重整都重新登入)
 @st.cache_resource
 def init_shioaji():
-    # 注意：使用你的實盤金鑰時，simulation 必須設為 False
+    print("--- [Log] 準備初始化 Shioaji 物件 ---")
     api = sj.Shioaji(simulation=False)
-    api.login(api_key=API_KEY, secret_key=SECRET_KEY)
+    
+    # 從 Streamlit Cloud 的 Secrets 安全讀取金鑰，避免暴露在 GitHub
+    api_key = st.secrets["SHIOAJI_API_KEY"]
+    secret_key = st.secrets["SHIOAJI_SECRET_KEY"]
+
+    print("--- [Log] 開始呼叫 api.login() ---")
+    api.login(api_key=api_key, secret_key=secret_key)
+    print("--- [Log] api.login() 執行完成，登入成功！ ---")
     
     # 用於儲存即時收到的 Tick 數據
     tick_buffer = deque(maxlen=50)
@@ -33,12 +35,12 @@ def init_shioaji():
             "內外盤": side
         })
 
-    # 正確取得微台指近月合約的寫法
-    # 透過 api.Contracts.Futures 抓取 TMF 近月
+    # 取得微台指近月合約
     contracts = api.Contracts.Futures.TMF
-    contract = contracts[0] # 通常清單第一檔即為近月合約
+    contract = contracts[0]
     
     api.subscribe(contract, quote_type=sj.constant.QuoteType.Tick)
+    print(f"--- [Log] 已成功訂閱合約: {contract.code} ---")
     
     return api, tick_buffer, contract.code
 
@@ -54,7 +56,7 @@ try:
     api, tick_buffer, contract_code = init_shioaji()
     st.sidebar.success(f"✅ 永豐 Shioaji API 連線成功 (合約: {contract_code})")
 except Exception as e:
-    st.error(f"❌ API 連線失敗，請檢查金鑰或合約代碼：{e}")
+    st.error(f"❌ API 連線失敗或逾時：{e}")
     st.stop()
 
 # 顯示即時明細區塊
@@ -64,12 +66,10 @@ else:
     df = pd.DataFrame(list(tick_buffer))
     latest = df.iloc[0]
 
-    # 計算目前畫面統計的內外盤差
     buy_vol = df[df["內外盤"] == "外盤(買)"]["單量"].sum()
     sell_vol = df[df["內外盤"] == "內盤(賣)"]["單量"].sum()
     net_diff = buy_vol - sell_vol
 
-    # 頂部指標卡
     col1, col2, col3 = st.columns(3)
     col1.metric("微台指最新成交價", f"{latest['價格']:,.0f}")
     col2.metric("近期累積盤差 (買-賣)", f"{net_diff:+d} 口")
@@ -85,6 +85,5 @@ else:
         use_container_width=True
     )
 
-# 自動重新整理畫面（每秒檢查一次是否有新 Tick 進來）
 time.sleep(1)
 st.rerun()
